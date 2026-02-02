@@ -1,0 +1,202 @@
+---
+title: "Simulated Health Outcomes Study"
+output: html_document
+date: "2026-01-31"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+
+When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+
+```{r cars}
+summary(cars)
+```
+
+## Including Plots
+
+You can also embed plots, for example:
+
+```{r pressure, echo=FALSE}
+plot(pressure)
+```
+
+Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
+
+
+```{r}
+
+set.seed(42)
+library(dplyr)
+
+N <- 10000 #sample size
+
+# Demographics
+age <- pmin(pmax(rnorm(N, mean = 55, sd = 12), 30), 85) #simulating age data, minimum 30 maximum 85
+sex <- rbinom(N, 1, 0.54) #1 = male - slightly increased probability vs female
+
+# Clinical Risk Factors - setting risk factor for each individual in N at different rates
+bmi <- pmin(pmax(rnorm(N, mean = 28, sd = 5), 18), 45) 
+smoking <- rbinom(N, 1, 0.25) 
+diabetes <- rbinom(N, 1, 0.18) 
+hypertension <- rbinom(N, 1, 0.35) 
+
+
+# Preventative Care Exposure - probability of individual having preventative care based on clinical risk factors
+# probabilities randomly generated with logically estimated values and not representative of true probabilities
+logit_pc <- -0.8 +
+  0.6 * diabetes + 
+  0.4 * hypertension +
+  0.02 * (age - 50)
+
+prob_pc <- plogis(logit_pc)
+preventative_care <- rbinom(N, 1, prob_pc)
+
+# Simulated cardiac event happening
+baseline <- 0.002 # baseline chance per month
+
+#predictor based on clinical risk factors and preventative care exposure
+linear_predictor <-
+  0.03 * (age - 50) +
+  0.6 * smoking + 
+  0.7 * diabetes +
+  0.5 * hypertension +
+  0.02 * (bmi - 25) -
+  0.5 * preventative_care # less likely if receiving pc
+
+cardiac_event_rate <- baseline * exp(linear_predictor)
+
+# Adding factor of time
+
+time_to_event <- rexp(N, rate = cardiac_event_rate)
+
+# Applying censoring
+
+max_followup_months <- 60 # 5 years
+censoring_time <- runif(N, min = 36, max = max_followup_months)
+
+observed_time <- pmin(time_to_event, censoring_time)
+cv_event <- as.integer(time_to_event <= censoring_time) #cv for cardiovascular
+
+# Assembling dataset as a data frame
+df <- data.frame(
+  age = age,
+  sex = sex,
+  bmi = bmi,
+  smoking = smoking,
+  diabetes = diabetes,
+  hypertension = hypertension,
+  preventative_care = preventative_care,
+  time_to_event = observed_time,
+  cv_event = cv_event
+)
+
+df
+
+mean(df$cv_event)
+
+
+df |> 
+  group_by(preventative_care) |> 
+  summarise(event_rate = mean(cv_event))
+
+# without preventative care event rate is 0.175
+# with preventative care event rate is 0.137
+
+#install.packages('survival')
+library(survival)
+
+coxph(
+  Surv(time_to_event, cv_event) ~ preventative_care +
+    age + bmi + smoking + diabetes + hypertension,
+  data = df
+)
+
+#exp(coef) / hazard ratio = 0.608520 for preventative_care -> care reduces having cardiac event by ~40% 
+
+summary(df$time_to_event) # median time to cardiac event was over 45 months in the 5 year period
+# might differ due to randomness of generated data
+
+#plotting
+#install.packages('survminer')
+library(ggplot2)
+library(survminer)
+
+km_fit <- survfit(Surv(time_to_event, cv_event) ~ preventative_care, data = df) # fitting time to event
+# variable included is preventative_care
+# survfit used for kaplain-meier estimates
+
+km <- ggsurvplot(
+  km_fit,
+  data = df,
+  conf.int = TRUE, #showing confidence intervals
+  risk.table = TRUE, # adding risk table to visualize number of patients
+  break.x.by = 12,
+  risk.table.height = 0.25,
+  risk.table.y.text.col = TRUE,
+  risk.table.y.text = FALSE,
+  title = 'Kaplan-Meier Curve for Cardiac Event Survival'
+)
+
+# adding x and y axis labels for visualization
+km$plot <- km$plot +
+  theme_survminer() +
+  xlab('Time (months)') +
+  ylab('Event-free survival probability')
+
+# cleaning up risk table
+km$table <- km$table +
+  theme_cleantable()
+
+km
+# Kaplain-Meier curve shows higher probability of survival in patients who received care vs. those who did not
+
+table(df$preventative_care) #checking values to ensure all patients included
+
+# creating summary table for better overall visualizing of results
+#install.packages('gtsummary')
+library(gtsummary)
+
+sum_table <- df |>
+  select(preventative_care, age, sex, bmi, smoking, diabetes, hypertension) |> 
+  tbl_summary(
+    by = preventative_care,
+    statistic = list(all_continuous() ~ '{mean} ({sd})', #showing the mean for each continuous variable and stdev
+                     all_categorical() ~ '{n} ({p}%)') #showing the percentage of total N for each categorical
+  )
+#for categorical - sex (1 = M) - n is number of males
+# 
+
+sum_table
+
+#install.packages('broom')
+library(broom)
+#running statistical analyses and adding column
+sum_table <- sum_table |> 
+  add_p() 
+
+#adding column for grouping
+sum_table <- sum_table |> 
+  add_overall()
+
+sum_table
+# 0 represents no preventative care
+# 1 represents preventative care
+
+sum_table <- sum_table |> 
+  as_gt() |> # using to add title
+  gt::tab_header(
+    title = 'Characteristics by Preventative Care Status'
+  )
+
+sum_table
+
+```
+
+
+
