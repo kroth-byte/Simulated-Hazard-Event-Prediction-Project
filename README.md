@@ -45,6 +45,8 @@ Results from this simulated study suggest that under the random conditions and l
 - ggplot2
 - survival
 - survminer
+- gtsummary
+- broom
 
 ### Author
 Kyle Roth
